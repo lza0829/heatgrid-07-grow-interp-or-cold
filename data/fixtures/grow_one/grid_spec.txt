@@ -1,7 +1,10 @@
-nx 16
-ny 16
+# 07-grow/grow_one：推进中途加宽一圈（四边各一环）
+nx 18
+ny 18
 dx 1.0
 dy 1.0
 alpha 0.2
 dt 0.1
 steps 20
+grow_at 10
+grow_ring 1

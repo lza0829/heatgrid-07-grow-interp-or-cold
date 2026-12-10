@@ -1,7 +1,10 @@
-nx 16
-ny 16
+# 07-grow/grow_two：加宽两圈（四边各两环）
+nx 20
+ny 20
 dx 1.0
 dy 1.0
 alpha 0.2
 dt 0.1
 steps 20
+grow_at 10
+grow_ring 2

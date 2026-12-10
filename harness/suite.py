@@ -9,7 +9,12 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
-ROOT = Path(os.environ.get("HEATGRID_ROOT", "/app"))
+ROOT = Path(os.environ.get("HEATGRID_ROOT") or "").expanduser()
+if not str(ROOT) or not (ROOT / "solver").is_dir():
+    # 未显式指定 HEATGRID_ROOT 时，按本文件位置回退：
+    # 原生工作区 /workspace 与容器内 /app 都能命中。
+    _here_root = Path(__file__).resolve().parents[1]
+    ROOT = _here_root if (_here_root / "solver").is_dir() else Path("/app")
 FIX = ROOT / "data" / "fixtures"
 RUNS = ROOT / "data" / "runs"
 SCRIPTS = ROOT / "scripts"
@@ -150,16 +155,59 @@ def catalog_view() -> dict[str, Any]:
     spec = _read_text(FIX / "grid_spec.txt").strip().splitlines()
     lines = names or ["基准场景"]
     lines.extend(spec[:6])
+    table_rows = [[k, v] for ln in spec if " " in ln for k, v in [ln.split(None, 1)]]
+
+    # 07-grow：场次尺寸页必须同时记下加圈场次的「加宽后新宽高」与听边，
+    # 新宽高 + 落点偏移才能解释新生带边界。
+    grow_summary: dict[str, Any] | None = None
+    try:
+        from harness import grow as _grow
+    except ImportError:  # pragma: no cover
+        try:
+            import grow as _grow  # type: ignore
+        except ImportError:
+            _grow = None  # type: ignore
+    if _grow is not None:
+        grow_summary = _grow.catalog_view()
+        auth_mode = grow_summary.get("authority", "inherit")
+        lines.append(
+            f"[加圈权威] {_grow.AUTH_TOKEN.get(auth_mode, auth_mode)}"
+            f"（{_grow.AUTH_CN.get(auth_mode, auth_mode)}），全部 grow_* 场次同一边"
+        )
+        for s in grow_summary.get("sessions", []):
+            p = s["plan"]
+            tag = f"[加圈] {s['name']} 尺寸页新宽×高"
+            table_rows.append([
+                tag,
+                f"{p['new_nx']}×{p['new_ny']}（基底钉死 {p['base_nx']}×{p['base_ny']}，"
+                f"落点 offset({p['offset_x']},{p['offset_y']})，新生带 {p['band_cells']} 格）",
+            ])
+            lines.append(
+                f"[加圈] {s['name']}：{p['base_nx']}×{p['base_ny']} -> "
+                f"{p['new_nx']}×{p['new_ny']}，新生带边界=新格网外缘，听边同权威"
+            )
+
     return {
         "title": "场次装载",
-        "summary": "当前装载基准热斑场次与格网尺寸",
+        "summary": "当前装载基准热斑场次与格网尺寸"
+        + (f"；另有 {len(grow_summary.get('sessions', []))} 笔加圈场次" if grow_summary else ""),
         "lines": lines,
         "ok": True,
         "table": {
             "headers": ["项", "值"],
-            "rows": [[k, v] for ln in spec if " " in ln for k, v in [ln.split(None, 1)]],
+            "rows": table_rows,
         },
+        "grow": grow_summary,
     }
+
+
+def grow_view(mode: str = "auto") -> dict[str, Any]:
+    """07-grow 加圈新生带矩阵（供 /api/grow 与通关并表调用）。"""
+    try:
+        from harness import grow as _grow
+    except ImportError:  # pragma: no cover
+        import grow as _grow  # type: ignore
+    return _grow.run_matrix(mode)
 
 
 def error_view() -> dict[str, Any]:
@@ -308,6 +356,9 @@ def suite_view() -> dict[str, Any]:
     bc = boundary_view()
     src = sources_view()
     mem = asan_view()
+    # 07-grow：通关并表必须真跑加圈矩阵（按当前权威选 Mode 匹配参考），
+    # 不能按加圈前旧带温放行。
+    grow = grow_view("auto")
     checks = [
         ("场次装载", bool(grid.get("ok"))),
         ("截面读数", bool(profile.get("ok"))),
@@ -315,9 +366,18 @@ def suite_view() -> dict[str, Any]:
         ("边壁设定", bool(bc.get("ok"))),
         ("热斑清单", bool(src.get("ok"))),
         ("访存巡检", bool(mem.get("ok"))),
+        ("加圈新生带", bool(grow.get("ok"))),
     ]
     ok = all(v for _, v in checks)
     lines = [f"{name} · {'过关' if v else '未过'}" for name, v in checks]
+    grow_rows = (grow.get("table") or {}).get("rows") or []
+    for row in grow_rows:
+        # 每行：场次 / 听边 / OK / 误差 / 形态 / 判定 / 度量
+        if len(row) >= 6:
+            lines.append(
+                f"加圈明细 {row[0]}·{row[1]}：OK={row[2]} 误差={row[3]} "
+                f"形态={row[4]} 判定={row[5]}"
+            )
     return {
         "title": "通关并表",
         "summary": "各步并表均过关" if ok else "并表未齐，尚有未过项",
@@ -327,9 +387,11 @@ def suite_view() -> dict[str, Any]:
             "headers": ["步骤", "结果"],
             "rows": [[n, "过关" if v else "未过"] for n, v in checks],
         },
-        "report": "误差压在帽内且访存巡检干净，边壁与热斑页与并表一致。"
+        "report": "误差压在帽内、访存巡检干净，边壁与热斑页与并表一致；"
+                  "加圈场次（一圈/两圈/高+宽）新生带形态与当前权威听边一致且帽内对照通过。"
         if ok
-        else "帽内校核、访存巡检、边壁与热斑须同时过关，缺一则并表未齐。",
+        else "帽内校核、访存巡检、边壁与热斑须同时过关，加圈新生带须贴当前听边；缺一则并表未齐。",
+        "grow": grow,
     }
 
 

@@ -1,0 +1,13 @@
+# 07-grow/grow_hw：加高一圈且另加宽一圈（西侧加一列、南侧加一行）
+nx 17
+ny 17
+dx 1.0
+dy 1.0
+alpha 0.2
+dt 0.1
+steps 20
+grow_at 10
+grow_add_x 1
+grow_add_y 1
+grow_ox 1
+grow_oy 1
